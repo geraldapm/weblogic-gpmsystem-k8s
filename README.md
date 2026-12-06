@@ -1,5 +1,5 @@
 # weblogic-gpmsystem-k8s
-Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domains, namely apel, jeruk, nanas, and mangga. Each of them are deployed with nodeport with corresponding port: 31180,31280,31380, and 31480.
+Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domains, namely apel, jeruk, mangga, and nanas. Each of them are deployed with nodeport with corresponding port: 31180, 31280, 31380, and 31480.
 
 ## Tech Stacks
 - Kubernetes on Talos Linux
@@ -12,12 +12,12 @@ Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domai
 
 External traffic enters the Kubernetes cluster through dedicated `NodePort` listeners managed by the **Istio Gateway API** (`Gateway` + `HTTPRoute`), routing each port directly to its isolated **WebLogic Server** domain (`Admin Server` + `Managed Server Cluster`).
 
-| WebLogic Domain | External NodePort | Gateway Listener | HTTPRoute | Target Backend Service |
-| :--- | :--- | :--- | :--- | :--- |
-| **apel** | `31180` | `http-apel` (`31180`) | `apel-route` | `apel-cluster-cluster1:8001` |
-| **jeruk** | `31280` | `http-jeruk` (`31280`) | `jeruk-route` | `jeruk-cluster-cluster1:8001` |
-| **nanas** | `31380` | `http-nanas` (`31380`) | `nanas-route` | `nanas-cluster-cluster1:8001` |
-| **mangga** | `31480` | `http-mangga` (`31480`) | `mangga-route` | `mangga-cluster-cluster1:8001` |
+| WebLogic Domain | Namespace | External NodePort (HTTP / HTTPS) | Gateway | HTTPRoute | Target Backend Service |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **apel** | `apel-gpmsystem-ns` | `31180` / `31181` | `apel-weblogic-gateway` | `apel-gpmsystem` | `apel-gpmsystem-cluster-cluster1:8001` |
+| **jeruk** | `jeruk-gpmsystem-ns` | `31280` / `31281` | `jeruk-weblogic-gateway` | `jeruk-gpmsystem` | `jeruk-gpmsystem-cluster-cluster1:8001` |
+| **mangga** | `mangga-gpmsystem-ns` | `31380` / `31381` | `mangga-weblogic-gateway` | `mangga-gpmsystem` | `mangga-gpmsystem-cluster-cluster1:8001` |
+| **nanas** | `nanas-gpmsystem-ns` | `31480` / `31481` | `nanas-weblogic-gateway` | `nanas-gpmsystem` | `nanas-gpmsystem-cluster-cluster1:8001` |
 
 ## Installation
 
@@ -42,9 +42,27 @@ helm install ztunnel istio/ztunnel -n istio-system
 ```
 
 ### Installing SeaweedFS with hostPath
+SeaweedFS provides `ReadWriteMany` (`RWX`) persistent volumes (`seaweedfs-storage` StorageClass) for the WebLogic `Domain` homes (`PersistentVolume` mode).
 
+1. Install SeaweedFS using [seaweedfs/seaweedfs-values.yaml](./seaweedfs/seaweedfs-values.yaml):
+```bash
+helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm
+helm install seaweedfs seaweedfs/seaweedfs -n seaweedfs --create-namespace -f seaweedfs/seaweedfs-values.yaml
 
+kubectl label namespace seaweedfs \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=privileged \
+  pod-security.kubernetes.io/warn=privileged
+```
 
+2. Install the SeaweedFS CSI driver:
+```bash
+helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-driver/helm
+helm repo update
+helm upgrade --install seaweedfs-csi-driver seaweedfs-csi-driver/seaweedfs-csi-driver \
+  --namespace seaweedfs \
+  --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888
+```
 
 ### Installing Weblogic Operator
 - Create necessary resources (namespace and service account)
@@ -69,5 +87,102 @@ helm install weblogic-operator weblogic-operator/weblogic-operator \
 - Label your worker node with node-role worker
 ```bash
 kubectl label node <NODENAME> node-role.kubernetes.io/worker=
+```
+
+## Deploying WebLogic Domains
+
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Domain on PersistentVolume** (`initializeDomainOnPV`) with a WDT auxiliary image and a `2Gi` PVC backed by `seaweedfs-storage`:
+
+```text
+domains/<domain>/
+├── 10-gateway.yaml   # Namespace (<domain>-gpmsystem-ns), Gateway ConfigMap, Gateway, HTTPRoute
+├── 20-secrets.yaml   # WebLogic admin credentials & runtime encryption secrets
+├── 30-domain.yaml    # WebLogic Cluster, Domain, and HTTPRoute
+└── wdt/
+    ├── model.yaml
+    ├── model.properties
+    └── archive/wlsdeploy/applications/<domain>/
+```
+
+### 1. Build and Push Auxiliary Images
+Use [scripts/build-aux-image.sh](./scripts/build-aux-image.sh) to package each domain's WDT application archive (`archive.zip`) and build `docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1` with WebLogic Image Tool (`imagetool.sh`):
+
+```bash
+# Build all 4 domain auxiliary images
+./scripts/build-aux-image.sh
+
+# Build and push all 4 images to the container registry
+./scripts/build-aux-image.sh --push
+
+# Or build and push a single domain
+./scripts/build-aux-image.sh --push nanas
+```
+
+### 2. Apply Gateways and Namespaces
+Apply `10-gateway.yaml` for each domain first so the `<domain>-gpmsystem-ns` namespaces exist with the required labels (`istio.io/dataplane-mode: ambient`, `weblogic-operator: enabled`, `app: weblogic`):
+
+```bash
+for domain in apel jeruk mangga nanas; do
+  kubectl apply -f "domains/${domain}/10-gateway.yaml"
+done
+```
+
+### 3. Create Oracle Container Registry Pull Secrets
+Each domain pulls `container-registry.oracle.com/middleware/weblogic:14.1.2.0-generic-jdk17-ol8` using the `weblogic-repo-credentials` image pull secret inside its own namespace:
+
+```bash
+for domain in apel jeruk mangga nanas; do
+  kubectl create secret docker-registry weblogic-repo-credentials \
+    --docker-server=container-registry.oracle.com \
+    --docker-username=<YOUR_ORACLE_REGISTRY_USERNAME> \
+    --docker-password=<YOUR_ORACLE_REGISTRY_SSO_TOKEN> \
+    --docker-email=<YOUR_EMAIL> \
+    -n "${domain}-gpmsystem-ns"
+done
+```
+
+> **Note:** If your auxiliary images (`docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1`) are in a private Docker Hub repository, create or include credentials for `docker.io` in `imagePullSecrets` as well.
+
+### 4. Apply Domain Secrets and WebLogic Domains
+Apply `20-secrets.yaml` and `30-domain.yaml` for all domains. The WebLogic Kubernetes Operator will run an introspector job to initialize each domain home on `/shared/domains/<domain>-gpmsystem`, then start `admin-server` and the managed server cluster (`cluster1`):
+
+```bash
+for domain in apel jeruk mangga nanas; do
+  kubectl apply -f "domains/${domain}/20-secrets.yaml"
+  kubectl apply -f "domains/${domain}/30-domain.yaml"
+done
+```
+
+> **Security note:** The sample `20-secrets.yaml` files contain default base64-encoded credentials (`admin` / `Ng0picoy#`). Replace them before deploying outside a lab environment.
+
+### 5. Verify the Deployment
+Check pods, services, PVCs, gateways, and HTTPRoutes across all four namespaces:
+
+```bash
+for domain in apel jeruk mangga nanas; do
+  echo "=== ${domain}-gpmsystem-ns ==="
+  kubectl get pods,svc,pvc,gateway,httproute -n "${domain}-gpmsystem-ns"
+done
+```
+
+Wait until the introspector job completes and `<domain>-gpmsystem-admin-server` plus `<domain>-gpmsystem-cluster1-server1` are `Running` and `Ready`.
+
+### 6. Access the Applications and Admin Console
+Once pods and gateways are ready, reach each domain through any Kubernetes node IP (`<NODE_IP>`) using its HTTP NodePort:
+
+| Domain | Sample App URL | Admin Console / Remote Console URL |
+| :--- | :--- | :--- |
+| **apel** | `http://<NODE_IP>:31180/apel` | `http://<NODE_IP>:31180/` |
+| **jeruk** | `http://<NODE_IP>:31280/jeruk` | `http://<NODE_IP>:31280/` |
+| **mangga** | `http://<NODE_IP>:31380/mangga` | `http://<NODE_IP>:31380/` |
+| **nanas** | `http://<NODE_IP>:31480/nanas` | `http://<NODE_IP>:31480/` |
+
+### 7. Cleanup
+To remove all deployed domains and their namespaces:
+
+```bash
+for domain in apel jeruk mangga nanas; do
+  kubectl delete -f "domains/${domain}/"
+done
 ```
 
