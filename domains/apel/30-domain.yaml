@@ -27,9 +27,9 @@ metadata:
   labels:
     weblogic.domainUID: apel-gpmsystem
 spec:
-  domainHomeSourceType: PersistentVolume
+  domainHomeSourceType: FromModel
 
-  domainHome: /shared/domains/apel-gpmsystem
+  domainHome: /u01/domains/apel-gpmsystem
 
   image: "container-registry.oracle.com/middleware/weblogic:14.1.2.0-generic-jdk17-ol8"
   imagePullPolicy: IfNotPresent
@@ -44,39 +44,25 @@ spec:
 
   configuration:
     introspectorJobActiveDeadlineSeconds: 600
-    initializeDomainOnPV:
-      domain:
-        createIfNotExists: Domain
-        domainType: WLS
-        domainCreationImages:
-          - image: "docker.io/geraldapm/apel-gpmsystem-aux-image:v1"
-            imagePullPolicy: Always
-      persistentVolumeClaim:
-        metadata:
-          name: apel-gpmsystem-weblogic-shared-pvc
-        spec:
-          storageClassName: seaweedfs-weblogic
-          resources:
-            requests:
-              storage: 2Gi
+    model:
+      domainType: WLS
+      runtimeEncryptionSecret: apel-gpmsystem-runtime-encryption-secret
+      auxiliaryImages:
+        - image: "docker.io/geraldapm/apel-gpmsystem-aux-image:v1"
+          imagePullPolicy: Always
+          sourceModelHome: /auxiliary/models
+          sourceWDTInstallHome: /auxiliary/weblogic-deploy
 
   serverPod:
     maxPendingWaitTimeSeconds: 300
     maxReadyWaitTimeSeconds: 600
-    volumes:
-      - name: weblogic-domain-storage-volume
-        persistentVolumeClaim:
-          claimName: apel-gpmsystem-weblogic-shared-pvc
-    volumeMounts:
-      - name: weblogic-domain-storage-volume
-        mountPath: /shared
     resources:
       requests:
         cpu: "250m"
         memory: "1024Mi"
     env:
       - name: JAVA_OPTIONS
-        value: "-Dweblogic.StdoutDebugEnabled=false -Dweblogic.security.SSL.ignoreHostnameVerification=true -Dweblogic.security.TrustKeyStore=DemoTrust -Dweblogic.debug.DebugManagementServicesResource=true -Dweblogic.store.StoreLockingEnabled=false -Dweblogic.utils.io.chunkpool.ChunkPoolSize=0"
+        value: "-Dweblogic.StdoutDebugEnabled=false -Dweblogic.security.SSL.ignoreHostnameVerification=true -Dweblogic.security.TrustKeyStore=DemoTrust -Dweblogic.debug.DebugManagementServicesResource=true"
       - name: USER_MEM_ARGS
         value: "-Djava.security.egd=file:/dev/./urandom -Xms256m -Xmx1024m"
 

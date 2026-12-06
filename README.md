@@ -3,9 +3,8 @@ Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domai
 
 ## Tech Stacks
 - Kubernetes on Talos Linux
-- Weblogic Operator
+- Weblogic Operator (Model in Image with WDT Auxiliary Images)
 - Istio with Ambient Mode
-- SeaweedFS for Persistent Volume using FUSE
 
 ## Example Domain Deployment.
 ![deployment](src/deployment.png)
@@ -21,7 +20,7 @@ External traffic enters the Kubernetes cluster through dedicated `NodePort` list
 
 ### Domain Resource Relationships
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives in its own `<domain>-gpmsystem-ns` namespace. The relationships split cleanly into **request routing** (`10-gateway.yaml`) and **domain provisioning & storage** (`20-secrets.yaml`, `30-domain.yaml`, `wdt/`).
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives in its own `<domain>-gpmsystem-ns` namespace. The relationships split cleanly into **request routing** (`10-gateway.yaml`) and **Model in Image provisioning** (`20-secrets.yaml`, `30-domain.yaml`, `wdt/`).
 
 #### 1. Traffic Routing (`10-gateway.yaml`)
 
@@ -36,27 +35,28 @@ flowchart LR
   AdminSvc --> Admin["Admin Pod (admin-server)"]
 ```
 
-#### 2. Operator Reconciliation, WDT & Storage (`20-secrets.yaml`, `30-domain.yaml`)
+#### 2. Operator Reconciliation & Model in Image (`20-secrets.yaml`, `30-domain.yaml`)
 
 ```mermaid
 flowchart LR
-  Op["WebLogic Operator"] -->|"watches"| Domain["Domain (domain-gpmsystem)"]
+  Op["WebLogic Operator"] -->|"watches"| Domain["Domain (FromModel)"]
   Domain -->|"references"| Cluster["Cluster (cluster1)"]
-  Secrets["Secrets (credentials and pull)"] -.->|"auth"| Domain
+  Secrets["Secrets (admin, runtime encryption, pull)"] -.->|"credentials"| Domain
 
-  Domain -->|"initializeDomainOnPV"| Job["Introspector Job"]
-  Base["Base Image (weblogic 14.1.2)"] --> Job
-  Aux["Aux Image (WDT + WAR)"] --> Job
+  Base["Base Image (weblogic 14.1.2)"] -->|"runtime"| Introspector["Introspector Job"]
+  Aux["Aux Image (WDT + WAR)"] -->|"initContainer /auxiliary"| Introspector
+  Domain -->|"creates"| Introspector
 
-  Job -->|"writes domain home"| PVC["SeaweedFS PVC (2Gi RWX)"]
-  PVC -->|"/shared"| Admin["Admin Server Pod"]
-  PVC -->|"/shared"| Managed["Managed Server Pods"]
+  Introspector -->|"encrypted model config"| Admin["Admin Pod (/u01/domains)"]
+  Introspector -->|"encrypted model config"| Managed["Managed Pods (/u01/domains)"]
+  Aux -->|"initContainer /auxiliary"| Admin
+  Aux -->|"initContainer /auxiliary"| Managed
   Cluster -->|"scales"| Managed
 ```
 
 ### Multi-Domain Cluster Overview
 
-Shared cluster services (`istio-system`, `weblogic-operator`, `seaweedfs`) serve all four isolated domain namespaces:
+Shared cluster services (`istio-system`, `weblogic-operator`) serve all four isolated domain namespaces:
 
 ```mermaid
 flowchart LR
@@ -64,7 +64,6 @@ flowchart LR
     direction TB
     Istio["Istio Ambient (istio-system)"]
     WLO["WebLogic Operator (weblogic-operator)"]
-    SWFS["SeaweedFS CSI (seaweedfs)"]
   end
 
   subgraph Domains["Isolated Domain Namespaces"]
@@ -75,7 +74,7 @@ flowchart LR
     Nanas["nanas-gpmsystem-ns (:31480)"]
   end
 
-  Shared -->|"Gateway + Operator + RWX PVC"| Domains
+  Shared -->|"Gateway + Operator"| Domains
 ```
 
 ## Installation
@@ -98,35 +97,6 @@ kubectl label namespace istio-system \
 helm install istiod istio/istiod --namespace istio-system --set profile=ambient
 helm install istio-cni istio/cni -n istio-system --set profile=ambient
 helm install ztunnel istio/ztunnel -n istio-system
-```
-
-### Installing SeaweedFS with hostPath
-SeaweedFS provides `ReadWriteMany` (`RWX`) persistent volumes (`seaweedfs-weblogic` StorageClass) for the WebLogic `Domain` homes (`PersistentVolume` mode).
-
-1. Install SeaweedFS using [seaweedfs/seaweedfs-values.yaml](./seaweedfs/seaweedfs-values.yaml):
-```bash
-helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm
-helm install seaweedfs seaweedfs/seaweedfs -n seaweedfs --create-namespace -f seaweedfs/seaweedfs-values.yaml
-
-kubectl label namespace seaweedfs \
-  pod-security.kubernetes.io/enforce=privileged \
-  pod-security.kubernetes.io/audit=privileged \
-  pod-security.kubernetes.io/warn=privileged
-```
-
-2. Install the SeaweedFS CSI driver:
-```bash
-helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-driver/helm
-helm repo update
-helm upgrade --install seaweedfs-csi-driver seaweedfs-csi-driver/seaweedfs-csi-driver \
-  --namespace seaweedfs \
-  --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888 \
-  --set-json 'mountExtraArgs=["-readerCacheSizeMB=256","-memoryLimitMB=1024"]'
-```
-
-3. Apply the SeaweedFS StorageClass for Weblogic Workloads
-```bash
-kubectl apply -f seaweedfs/seaweedfs-weblogic.yaml
 ```
 
 ### Installing Weblogic Operator
@@ -156,13 +126,13 @@ kubectl label node <NODENAME> node-role.kubernetes.io/worker=
 
 ## Deploying WebLogic Domains
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Domain on PersistentVolume** (`initializeDomainOnPV`) with a WDT auxiliary image and a `2Gi` PVC backed by `seaweedfs-weblogic`:
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Model in Image** (`domainHomeSourceType: FromModel`) with a WDT auxiliary image (`spec.configuration.model.auxiliaryImages`):
 
 ```text
 domains/<domain>/
 ├── 10-gateway.yaml   # Namespace (<domain>-gpmsystem-ns), Gateway ConfigMap, Gateway, HTTPRoute
 ├── 20-secrets.yaml   # WebLogic admin credentials & runtime encryption secrets
-├── 30-domain.yaml    # WebLogic Cluster, Domain, and HTTPRoute
+├── 30-domain.yaml    # WebLogic Cluster and Domain (Model in Image)
 └── wdt/
     ├── model.yaml
     ├── model.properties
@@ -170,7 +140,7 @@ domains/<domain>/
 ```
 
 ### 1. Build and Push Auxiliary Images
-Use [scripts/build-aux-image.sh](./scripts/build-aux-image.sh) to package each domain's WDT application archive (`archive.zip`) and build `docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1` with WebLogic Image Tool (`imagetool.sh`):
+Use [scripts/build-aux-image.sh](./scripts/build-aux-image.sh) (or the GitHub Actions workflow [.github/workflows/build-aux-images.yml](./.github/workflows/build-aux-images.yml)) to package each domain's WDT application archive (`archive.zip`) and build `docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1` with WebLogic Image Tool (`imagetool.sh`):
 
 ```bash
 # Build all 4 domain auxiliary images
@@ -209,7 +179,7 @@ done
 > **Note:** If your auxiliary images (`docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1`) are in a private Docker Hub repository, create or include credentials for `docker.io` in `imagePullSecrets` as well.
 
 ### 4. Apply Domain Secrets and WebLogic Domains
-Apply `20-secrets.yaml` and `30-domain.yaml` for all domains. The WebLogic Kubernetes Operator will run an introspector job to initialize each domain home on `/shared/domains/<domain>-gpmsystem`, then start `admin-server` and the managed server cluster (`cluster1`):
+Apply `20-secrets.yaml` and `30-domain.yaml` for all domains. The WebLogic Kubernetes Operator will run an introspector job using `runtimeEncryptionSecret` and the WDT auxiliary image (mounted via init container at `/auxiliary`) to generate the domain home at `/u01/domains/<domain>-gpmsystem`, then start `admin-server` and the managed server cluster (`cluster1`):
 
 ```bash
 for domain in apel jeruk mangga nanas; do
@@ -221,12 +191,12 @@ done
 > **Security note:** The sample `20-secrets.yaml` files contain default base64-encoded credentials (`admin` / `Ng0picoy#`). Replace them before deploying outside a lab environment.
 
 ### 5. Verify the Deployment
-Check pods, services, PVCs, gateways, and HTTPRoutes across all four namespaces:
+Check pods, services, WebLogic domains/clusters, gateways, and HTTPRoutes across all four namespaces:
 
 ```bash
 for domain in apel jeruk mangga nanas; do
   echo "=== ${domain}-gpmsystem-ns ==="
-  kubectl get pods,svc,pvc,gateway,httproute -n "${domain}-gpmsystem-ns"
+  kubectl get pods,svc,domain,cluster,gateway,httproute -n "${domain}-gpmsystem-ns"
 done
 ```
 
