@@ -235,6 +235,35 @@ for domain in apel jeruk mangga nanas; do
 done
 ```
 
+For Example with ***apel-gpmsystem-ns***:
+```bash
+=== apel-gpmsystem-ns ===
+NAME                                              READY   STATUS    RESTARTS      AGE
+pod/apel-gpmsystem-admin-server                   1/1     Running   1 (17m ago)   20m
+pod/apel-gpmsystem-cluster1-server1               1/1     Running   0             14m
+pod/apel-gpmsystem-cluster1-server2               1/1     Running   0             14m
+pod/apel-weblogic-gateway-istio-65b79648d-vm2zb   1/1     Running   0             32m
+
+NAME                                      TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)                                      AGE
+service/apel-gpmsystem-admin-server       ClusterIP   None           <none>        7001/TCP                                     20m
+service/apel-gpmsystem-cluster-cluster1   ClusterIP   10.97.80.94    <none>        8001/TCP                                     14m
+service/apel-gpmsystem-cluster1-server1   ClusterIP   None           <none>        8001/TCP                                     14m
+service/apel-gpmsystem-cluster1-server2   ClusterIP   None           <none>        8001/TCP                                     14m
+service/apel-weblogic-gateway-istio       NodePort    10.104.51.54   <none>        15021:31344/TCP,80:31180/TCP,443:31181/TCP   32m
+
+NAME                                    AGE
+domain.weblogic.oracle/apel-gpmsystem   32m
+
+NAME                                              AGE
+cluster.weblogic.oracle/apel-gpmsystem-cluster1   32m
+
+NAME                                                      CLASS   ADDRESS                                                           PROGRAMMED   AGE
+gateway.gateway.networking.k8s.io/apel-weblogic-gateway   istio   apel-weblogic-gateway-istio.apel-gpmsystem-ns.svc.cluster.local   True         32m
+
+NAME                                                 HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/apel-gpmsystem               32m
+```
+
 Wait until the introspector job completes and `<domain>-gpmsystem-admin-server` plus `<domain>-gpmsystem-cluster1-server1` are `Running` and `Ready`.
 
 ### 6. Access the Applications and Admin Console
