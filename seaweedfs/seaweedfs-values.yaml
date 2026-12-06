@@ -4,6 +4,16 @@ global:
     replicationPlacement: "001"
 
 master:
+  nodeSelector: |
+    node-role.kubernetes.io/storage: ""
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: master
+          topologyKey: kubernetes.io/hostname
   replicas: 3
   data:
     type: "hostPath"
@@ -13,6 +23,16 @@ master:
     hostPathPrefix: /var/lib/seaweedfs
 
 volume:
+  nodeSelector: |
+    node-role.kubernetes.io/storage: ""
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: volume
+          topologyKey: kubernetes.io/hostname
   replicas: 3
   logs:
     type: "hostPath"
@@ -24,7 +44,17 @@ volume:
       maxVolumes: 0
 
 filer:
-  replicas: 1                 # MUST be 1 when using local hostPath (leveldb2)
+  nodeSelector: |
+    node-role.kubernetes.io/storage: ""
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: filer
+          topologyKey: kubernetes.io/hostname
+  replicas: 2
   defaultReplicaPlacement: "001"
   data:
     type: "hostPath"

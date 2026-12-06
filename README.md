@@ -3,7 +3,7 @@ Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domai
 
 ## Tech Stacks
 - Kubernetes on Talos Linux
-- Weblogic Operator (Model in Image with WDT Auxiliary Images)
+- Weblogic Operator (Model in Image with WDT Auxiliary Images) or (Domain in PV with SeaweedFS FUSE Mount)
 - Istio with Ambient Mode
 
 ## Example Domain Deployment.
@@ -105,6 +105,34 @@ helm install istiod istio/istiod --namespace istio-system --set profile=ambient
 helm install istio-cni istio/cni -n istio-system --set profile=ambient
 helm install ztunnel istio/ztunnel -n istio-system
 ```
+### Installing SeaweedFS with hostPath
+SeaweedFS provides `ReadWriteMany` (`RWX`) persistent volumes (`seaweedfs-weblogic` StorageClass) for the WebLogic `Domain` homes (`PersistentVolume` mode).
+
+1. Install SeaweedFS using [seaweedfs/seaweedfs-values.yaml](./seaweedfs/seaweedfs-values.yaml):
+```bash
+helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm
+helm install seaweedfs seaweedfs/seaweedfs -n seaweedfs --create-namespace -f seaweedfs/seaweedfs-values.yaml
+
+kubectl label namespace seaweedfs \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/audit=privileged \
+  pod-security.kubernetes.io/warn=privileged
+```
+
+2. Install the SeaweedFS CSI driver:
+```bash
+helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-driver/helm
+helm repo update
+helm upgrade --install seaweedfs-csi-driver seaweedfs-csi-driver/seaweedfs-csi-driver \
+  --namespace seaweedfs \
+  --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888 \
+  --set-json 'mountExtraArgs=["-readerCacheSizeMB=256","-memoryLimitMB=1024"]'
+```
+
+3. Apply the SeaweedFS StorageClass for Weblogic Workloads
+```bash
+kubectl apply -f seaweedfs/seaweedfs-weblogic.yaml
+```
 
 ### Installing Weblogic Operator
 - Create necessary resources (namespace and service account)
@@ -133,13 +161,13 @@ kubectl label node <NODENAME> node-role.kubernetes.io/worker=
 
 ## Deploying WebLogic Domains
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Model in Image** (`domainHomeSourceType: FromModel`) with a WDT auxiliary image (`spec.configuration.model.auxiliaryImages`):
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Model in Image (Apel & Jeruk)** (`domainHomeSourceType: FromModel`) with a WDT auxiliary image (`spec.configuration.model.auxiliaryImages`):
 
 ```text
 domains/<domain>/
 ├── 10-gateway.yaml   # Namespace (<domain>-gpmsystem-ns), Gateway ConfigMap, Gateway, HTTPRoute
 ├── 20-secrets.yaml   # WebLogic admin credentials & runtime encryption secrets
-├── 30-domain.yaml    # WebLogic Cluster and Domain (Model in Image)
+├── 30-domain.yaml    # WebLogic Cluster and Domain (Model in Image) or (Domain in PV)
 └── wdt/
     ├── model.yaml
     ├── model.properties
