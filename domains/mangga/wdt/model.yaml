@@ -1,0 +1,32 @@
+domainInfo:
+  AdminUserName: "@@SECRET:__weblogic-credentials__:username@@"
+  AdminPassword: "@@SECRET:__weblogic-credentials__:password@@"
+  ServerStartMode: prod
+topology:
+  Name: mangga-gpmsystem
+  AdminServerName: admin-server
+  Cluster:
+    cluster1:
+      DynamicServers:
+        ServerNamePrefix: cluster1-server
+        CalculatedListenPorts: false
+        MaximumDynamicServerCount: "@@PROP:MAX_MANAGED_SERVERS@@"
+        MinimumDynamicServerCount: 1
+        ServerTemplate: server_1
+        DynamicClusterSize: "@@PROP:MAX_MANAGED_SERVERS@@"
+  Server:
+    admin-server: {}
+  ServerTemplate:
+    server_1:
+      ListenPort: "@@PROP:ServerTemp.server_1.ListenPort@@"
+      Cluster: cluster1
+      JTAMigratableTarget:
+        Cluster: cluster1
+      SSL:
+        ListenPort: "@@PROP:ServerTemp.server_1.SSL.ListenPort@@"
+appDeployments:
+  Application:
+    mangga:
+      SourcePath: wlsdeploy/applications/mangga
+      ModuleType: war
+      Target: cluster1

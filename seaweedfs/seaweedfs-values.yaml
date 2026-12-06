@@ -1,0 +1,53 @@
+### This seaweedfs installation is intended to use only the RWX volume feature for weblogic Domain on PV cluster.
+
+### Install seaweedfs system
+# helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm
+# helm install seaweedfs seaweedfs/seaweedfs -n seaweedfs --create-namespace -f seaweedfs/seaweedfs-values.yaml 
+# kubectl label namespace seaweedfs \
+#   pod-security.kubernetes.io/enforce=privileged \
+#   pod-security.kubernetes.io/audit=privileged \
+#   pod-security.kubernetes.io/warn=privileged
+
+### Install seaweedfs CSI driver for interacting with kubernetes PV and PVCs
+# helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-driver/helm
+# helm repo update
+# helm upgrade --install seaweedfs-csi-driver seaweedfs-csi-driver/seaweedfs-csi-driver \
+#   --namespace seaweedfs \
+#   --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888
+
+
+global:
+  seaweedfs:
+    enableReplication: true
+    replicationPlacement: "001"   # one extra copy on another server; "002" for two
+
+master:
+  replicas: 3
+  data:
+    type: "hostPath"
+    hostPathPrefix: /var/lib/seaweedfs
+  logs:
+    type: "hostPath"
+    hostPathPrefix: /var/lib/seaweedfs
+
+volume:
+  replicas: 3               # at least 1 + the sum of the replication digits
+  logs:
+    type: "hostPath"
+    hostPathPrefix: /var/lib/seaweedfs
+  dataDirs:
+    - name: data1
+      type: "hostPath"
+      hostPathPrefix: /var/lib/seaweedfs
+      maxVolumes: 0           # size the volume count from the disk
+
+filer:
+  replicas: 2
+  data:
+    type: "hostPath"
+    hostPathPrefix: /var/lib/seaweedfs
+  logs:
+    type: "hostPath"
+    hostPathPrefix: /var/lib/seaweedfs
+s3:
+  enabled: false

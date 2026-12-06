@@ -1,0 +1,114 @@
+###
+#
+# kubectl create ns nanas-gpmsystem-ns
+# kubectl label ns nanas-gpmsystem-ns weblogic-operator=enabled
+# kubectl label ns nanas-gpmsystem-ns app=weblogic
+# #
+#
+
+---
+apiVersion: "weblogic.oracle/v1"
+kind: Cluster
+metadata:
+  name: nanas-gpmsystem-cluster1
+  namespace: nanas-gpmsystem-ns
+  labels:
+    weblogic.domainUID: nanas-gpmsystem
+spec:
+  replicas: 2
+  clusterName: cluster1
+
+---
+apiVersion: "weblogic.oracle/v9"
+kind: Domain
+metadata:
+  name: nanas-gpmsystem
+  namespace: nanas-gpmsystem-ns
+  labels:
+    weblogic.domainUID: nanas-gpmsystem
+spec:
+  domainHomeSourceType: PersistentVolume
+
+  domainHome: /shared/domains/nanas-gpmsystem
+
+  image: "container-registry.oracle.com/middleware/weblogic:14.1.2.0-generic-jdk17-ol8"
+  imagePullPolicy: IfNotPresent
+  imagePullSecrets:
+  - name: weblogic-repo-credentials
+
+  webLogicCredentialsSecret:
+    name: nanas-gpmsystem-weblogic-credentials
+
+  includeServerOutInPodLog: true
+  serverStartPolicy: IfNeeded    
+
+  configuration:
+    introspectorJobActiveDeadlineSeconds: 600
+    initializeDomainOnPV:
+      domain:
+        createIfNotExists: Domain
+        domainType: WLS
+        domainCreationImages:
+          - image: "docker.io/geraldapm/nanas-gpmsystem-aux-image:v1"
+      persistentVolumeClaim:
+        metadata:
+          name: nanas-gpmsystem-weblogic-shared-pvc
+        spec:
+          storageClassName: seaweedfs-storage
+          resources:
+            requests:
+              storage: 2Gi
+
+  serverPod:
+    volumes:
+      - name: weblogic-domain-storage-volume
+        persistentVolumeClaim:
+          claimName: nanas-gpmsystem-weblogic-shared-pvc
+    volumeMounts:
+      - name: weblogic-domain-storage-volume
+        mountPath: /shared
+    resources:
+      requests:
+        cpu: "250m"
+        memory: "512Mi"
+    env:
+      - name: JAVA_OPTIONS
+        value: "-Dweblogic.StdoutDebugEnabled=false -Dweblogic.security.SSL.ignoreHostnameVerification=true -Dweblogic.security.TrustKeyStore=DemoTrust -Dweblogic.debug.DebugManagementServicesResource=true"
+      - name: USER_MEM_ARGS
+        value: "-Djava.security.egd=file:/dev/./urandom -Xms256m -Xmx512m"
+
+  clusters:
+    - name: nanas-gpmsystem-cluster1
+
+  replicas: 1
+
+  restartVersion: '1'
+  introspectVersion: '1'
+
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nanas-gpmsystem
+  namespace: nanas-gpmsystem-ns
+  labels:
+    weblogic.domainUID: nanas-gpmsystem
+spec:
+  parentRefs:
+  - name: nanas-weblogic-gateway
+    namespace: weblogic-operator
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /nanas
+    backendRefs:
+    - name: nanas-gpmsystem-cluster-cluster1
+      port: 8001
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: nanas-gpmsystem-admin-server
+      port: 7001
