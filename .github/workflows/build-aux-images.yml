@@ -1,0 +1,166 @@
+name: Build WDT Auxiliary Images
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'domains/*/wdt/**'
+      - 'scripts/build-aux-image.sh'
+      - '.github/workflows/build-aux-images.yml'
+  pull_request:
+    paths:
+      - 'domains/*/wdt/**'
+      - 'scripts/build-aux-image.sh'
+      - '.github/workflows/build-aux-images.yml'
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: 'Domain name under domains/ to build, or "all"'
+        required: true
+        default: 'all'
+        type: string
+      tag:
+        description: 'Image tag version'
+        required: true
+        default: 'v1'
+        type: string
+      push:
+        description: 'Push built images to container registry'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      domains: ${{ steps.find.outputs.domains }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Discover domains to build
+        id: find
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DOMAIN: ${{ inputs.domain }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          all_domains = sorted(
+              p.parent.name for p in Path("domains").glob("*/wdt") if p.is_dir()
+          )
+
+          event_name = os.environ["EVENT_NAME"]
+          selected = []
+
+          if event_name == "workflow_dispatch":
+              req = os.environ.get("INPUT_DOMAIN", "all").strip()
+              if req == "all":
+                  selected = all_domains
+              elif req in all_domains:
+                  selected = [req]
+              else:
+                  raise SystemExit(f"Unknown domain '{req}'. Available: {all_domains}")
+          else:
+              if event_name == "pull_request":
+                  base = f"origin/{os.environ['BASE_REF']}"
+                  diff_range = f"{base}...HEAD"
+              else:
+                  before = os.environ.get("BEFORE_SHA", "")
+                  if before and set(before) != {"0"}:
+                      diff_range = f"{before}..HEAD"
+                  else:
+                      diff_range = ""
+
+              if not diff_range:
+                  selected = all_domains
+              else:
+                  try:
+                      changed = subprocess.check_output(
+                          ["git", "diff", "--name-only", diff_range], text=True
+                      ).splitlines()
+                  except subprocess.CalledProcessError:
+                      selected = all_domains
+                  else:
+                      global_trigger = any(
+                          f in ("scripts/build-aux-image.sh", ".github/workflows/build-aux-images.yml")
+                          for f in changed
+                      )
+                      if global_trigger:
+                          selected = all_domains
+                      else:
+                          found = set()
+                          for f in changed:
+                              m = re.match(r"^domains/([^/]+)/wdt/", f)
+                              if m and m.group(1) in all_domains:
+                                  found.add(m.group(1))
+                          selected = sorted(found)
+
+          print("Selected domains:", selected)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"domains={json.dumps(selected)}\n")
+          PY
+
+  build:
+    needs: discover
+    if: needs.discover.outputs.domains != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        domain: ${{ fromJson(needs.discover.outputs.domains) }}
+    env:
+      SHOULD_PUSH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push) }}
+      IMAGE_TAG: ${{ inputs.tag || 'v1' }}
+      REGISTRY_PREFIX: ${{ vars.REGISTRY_PREFIX || 'docker.io/geraldapm' }}
+      CONTAINER_CLI: docker
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install WebLogic Image Tool and WDT
+        run: |
+          TOOLS_DIR="${RUNNER_TEMP}/weblogic-tools"
+          mkdir -p "${TOOLS_DIR}"
+          curl -m 120 -fsSL https://github.com/oracle/weblogic-deploy-tooling/releases/latest/download/weblogic-deploy.zip -o "${TOOLS_DIR}/weblogic-deploy.zip"
+          curl -m 120 -fsSL https://github.com/oracle/weblogic-image-tool/releases/latest/download/imagetool.zip -o "${TOOLS_DIR}/imagetool.zip"
+          unzip -q -o "${TOOLS_DIR}/imagetool.zip" -d "${TOOLS_DIR}"
+          "${TOOLS_DIR}/imagetool/bin/imagetool.sh" cache deleteEntry --key wdt_latest || true
+          "${TOOLS_DIR}/imagetool/bin/imagetool.sh" cache addInstaller --type wdt --version latest --path "${TOOLS_DIR}/weblogic-deploy.zip"
+          echo "IMAGETOOL=${TOOLS_DIR}/imagetool/bin/imagetool.sh" >> "${GITHUB_ENV}"
+
+      - name: Log in to Docker Hub
+        if: env.SHOULD_PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build (and optionally push) WDT auxiliary image for ${{ matrix.domain }}
+        run: |
+          args=(--tag "${IMAGE_TAG}")
+          if [[ "${SHOULD_PUSH}" == "true" ]]; then
+            args+=(--push)
+          fi
+          ./scripts/build-aux-image.sh "${args[@]}" "${{ matrix.domain }}"

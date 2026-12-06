@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 IMAGETOOL="${IMAGETOOL:-/data/weblogic/tools/imagetool/bin/imagetool.sh}"
 REGISTRY_PREFIX="${REGISTRY_PREFIX:-docker.io/geraldapm}"
 IMAGE_TAG="${IMAGE_TAG:-v1}"
+CONTAINER_CLI="${CONTAINER_CLI:-}"
 PUSH=false
 
 ALL_DOMAINS=(apel jeruk mangga nanas)
@@ -28,6 +29,7 @@ Environment variables:
   IMAGETOOL          Path to imagetool.sh (default: ${IMAGETOOL})
   REGISTRY_PREFIX    Registry/repo prefix (default: ${REGISTRY_PREFIX})
   IMAGE_TAG          Default image tag (default: ${IMAGE_TAG})
+  CONTAINER_CLI      Container CLI for push (auto-detects podman or docker)
 EOF
 }
 
@@ -119,8 +121,18 @@ build_domain() {
     --wdtArchive "${archive_zip}"
 
   if [[ "${PUSH}" == "true" ]]; then
+    if [[ -z "${CONTAINER_CLI}" ]]; then
+      if command -v podman >/dev/null 2>&1; then
+        CONTAINER_CLI="podman"
+      elif command -v docker >/dev/null 2>&1; then
+        CONTAINER_CLI="docker"
+      else
+        echo "Error: neither podman nor docker found in PATH" >&2
+        exit 1
+      fi
+    fi
     echo "==> Pushing auxiliary image: ${image}"
-    podman push "${image}"
+    "${CONTAINER_CLI}" push "${image}"
   fi
 }
 
