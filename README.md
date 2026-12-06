@@ -1,4 +1,4 @@
-# weblogic-gpmsystem-k8s
+# Weblogic on Kubernetes GPM system Example App
 Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domains, namely apel, jeruk, mangga, and nanas. Each of them are deployed with nodeport with corresponding port: 31180, 31280, 31380, and 31480.
 
 ## Tech Stacks
@@ -80,6 +80,13 @@ flowchart LR
 ## Installation
 
 ### Installing Kubernetes
+This project runs on **Kubernetes on Talos Linux**, and can also be deployed on other Kubernetes cluster setups. Reference cluster provisioning repositories:
+
+- **Talos Linux (KVM):** https://github.com/geraldapm/talos-kvm
+- **openSUSE MicroOS (RKE2):** https://github.com/geraldapm/microos-rke2
+- **openSUSE MicroOS (kubeadm):** https://github.com/geraldapm/microos-kubeadm
+- **Flatcar Container Linux (HA Ignition):** https://github.com/geraldapm/flatcar-ha-ignition
+- **openSUSE MicroOS (K3s):** https://github.com/geraldapm/microos-k3s
 
 ### Installing Istio with Ambient Mode
 Execute the following command:
