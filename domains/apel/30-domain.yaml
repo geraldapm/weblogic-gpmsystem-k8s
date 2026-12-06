@@ -50,6 +50,7 @@ spec:
         domainType: WLS
         domainCreationImages:
           - image: "docker.io/geraldapm/apel-gpmsystem-aux-image:v1"
+            imagePullPolicy: Always
       persistentVolumeClaim:
         metadata:
           name: apel-gpmsystem-weblogic-shared-pvc
@@ -60,6 +61,8 @@ spec:
               storage: 2Gi
 
   serverPod:
+    maxPendingWaitTimeSeconds: 300
+    maxReadyWaitTimeSeconds: 600
     volumes:
       - name: weblogic-domain-storage-volume
         persistentVolumeClaim:
@@ -73,7 +76,7 @@ spec:
         memory: "512Mi"
     env:
       - name: JAVA_OPTIONS
-        value: "-Dweblogic.StdoutDebugEnabled=false -Dweblogic.security.SSL.ignoreHostnameVerification=true -Dweblogic.security.TrustKeyStore=DemoTrust -Dweblogic.debug.DebugManagementServicesResource=true"
+        value: "-Dweblogic.StdoutDebugEnabled=false -Dweblogic.security.SSL.ignoreHostnameVerification=true -Dweblogic.security.TrustKeyStore=DemoTrust -Dweblogic.debug.DebugManagementServicesResource=true -Dweblogic.store.StoreLockingEnabled=false -Dweblogic.utils.io.chunkpool.ChunkPoolSize=0"
       - name: USER_MEM_ARGS
         value: "-Djava.security.egd=file:/dev/./urandom -Xms256m -Xmx512m"
 
@@ -84,31 +87,3 @@ spec:
 
   restartVersion: '1'
   introspectVersion: '1'
-
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: apel-gpmsystem
-  namespace: apel-gpmsystem-ns
-  labels:
-    weblogic.domainUID: apel-gpmsystem
-spec:
-  parentRefs:
-  - name: apel-weblogic-gateway
-    namespace: weblogic-operator
-  rules:
-  - matches:
-    - path:
-        type: PathPrefix
-        value: /apel
-    backendRefs:
-    - name: apel-gpmsystem-cluster-cluster1
-      port: 8001
-  - matches:
-    - path:
-        type: PathPrefix
-        value: /
-    backendRefs:
-    - name: apel-gpmsystem-admin-server
-      port: 7001

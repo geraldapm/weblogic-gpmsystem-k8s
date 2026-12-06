@@ -104,7 +104,6 @@ metadata:
 spec:
   parentRefs:
   - name: jeruk-weblogic-gateway
-    namespace: weblogic-operator
   rules:
   - matches:
     - path:

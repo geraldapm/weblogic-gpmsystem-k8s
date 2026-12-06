@@ -11,7 +11,7 @@ topology:
         ServerNamePrefix: cluster1-server
         CalculatedListenPorts: false
         MaximumDynamicServerCount: "@@PROP:MAX_MANAGED_SERVERS@@"
-        MinimumDynamicServerCount: 1
+        MinDynamicClusterSize: 1
         ServerTemplate: server_1
         DynamicClusterSize: "@@PROP:MAX_MANAGED_SERVERS@@"
   Server:
