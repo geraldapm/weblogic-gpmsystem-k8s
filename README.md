@@ -6,7 +6,7 @@ Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domai
 - Weblogic Operator (Model in Image with WDT Auxiliary Images) or (Domain in PV with SeaweedFS FUSE Mount)
 - Istio with Ambient Mode
 
-## Example Domain Deployment.
+## Example Domain Deployment
 ![deployment](src/deployment.png)
 
 External traffic enters the Kubernetes cluster through dedicated `NodePort` listeners managed by the **Istio Gateway API** (`Gateway` + `HTTPRoute`), routing each port directly to its isolated **WebLogic Server** domain (`Admin Server` + `Managed Server Cluster`).
@@ -275,6 +275,9 @@ Once pods and gateways are ready, reach each domain through any Kubernetes node 
 | **jeruk** | `http://<NODE_IP>:31280/jeruk` | `http://<NODE_IP>:31280/` |
 | **mangga** | `http://<NODE_IP>:31380/mangga` | `http://<NODE_IP>:31380/` |
 | **nanas** | `http://<NODE_IP>:31480/nanas` | `http://<NODE_IP>:31480/` |
+
+Example connection from Weblogic Remote Console:
+![remote-console](src/remote-console.png)
 
 ### 7. Cleanup
 To remove all deployed domains and their namespaces:
