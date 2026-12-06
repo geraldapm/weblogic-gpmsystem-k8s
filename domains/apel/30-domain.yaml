@@ -55,7 +55,7 @@ spec:
         metadata:
           name: apel-gpmsystem-weblogic-shared-pvc
         spec:
-          storageClassName: seaweedfs-storage
+          storageClassName: seaweedfs-weblogic
           resources:
             requests:
               storage: 2Gi

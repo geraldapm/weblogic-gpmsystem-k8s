@@ -101,7 +101,7 @@ helm install ztunnel istio/ztunnel -n istio-system
 ```
 
 ### Installing SeaweedFS with hostPath
-SeaweedFS provides `ReadWriteMany` (`RWX`) persistent volumes (`seaweedfs-storage` StorageClass) for the WebLogic `Domain` homes (`PersistentVolume` mode).
+SeaweedFS provides `ReadWriteMany` (`RWX`) persistent volumes (`seaweedfs-weblogic` StorageClass) for the WebLogic `Domain` homes (`PersistentVolume` mode).
 
 1. Install SeaweedFS using [seaweedfs/seaweedfs-values.yaml](./seaweedfs/seaweedfs-values.yaml):
 ```bash
@@ -120,7 +120,13 @@ helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-dri
 helm repo update
 helm upgrade --install seaweedfs-csi-driver seaweedfs-csi-driver/seaweedfs-csi-driver \
   --namespace seaweedfs \
-  --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888
+  --set seaweedfsFiler=seaweedfs-filer.seaweedfs:8888 \
+  --set-json 'mountExtraArgs=["-readerCacheSizeMB=256","-memoryLimitMB=1024"]'
+```
+
+3. Apply the SeaweedFS StorageClass for Weblogic Workloads
+```bash
+kubectl apply -f seaweedfs/seaweedfs-weblogic.yaml
 ```
 
 ### Installing Weblogic Operator
@@ -150,7 +156,7 @@ kubectl label node <NODENAME> node-role.kubernetes.io/worker=
 
 ## Deploying WebLogic Domains
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Domain on PersistentVolume** (`initializeDomainOnPV`) with a WDT auxiliary image and a `2Gi` PVC backed by `seaweedfs-storage`:
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Domain on PersistentVolume** (`initializeDomainOnPV`) with a WDT auxiliary image and a `2Gi` PVC backed by `seaweedfs-weblogic`:
 
 ```text
 domains/<domain>/
