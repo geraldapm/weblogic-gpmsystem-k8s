@@ -19,6 +19,65 @@ External traffic enters the Kubernetes cluster through dedicated `NodePort` list
 | **mangga** | `mangga-gpmsystem-ns` | `31380` / `31381` | `mangga-weblogic-gateway` | `mangga-gpmsystem` | `mangga-gpmsystem-cluster-cluster1:8001` |
 | **nanas** | `nanas-gpmsystem-ns` | `31480` / `31481` | `nanas-weblogic-gateway` | `nanas-gpmsystem` | `nanas-gpmsystem-cluster-cluster1:8001` |
 
+### Domain Resource Relationships
+
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives in its own `<domain>-gpmsystem-ns` namespace. The relationships split cleanly into **request routing** (`10-gateway.yaml`) and **domain provisioning & storage** (`20-secrets.yaml`, `30-domain.yaml`, `wdt/`).
+
+#### 1. Traffic Routing (`10-gateway.yaml`)
+
+```mermaid
+flowchart LR
+  Client["External Client"] -->|"NodePort 31x80"| GW["Gateway (domain-weblogic-gateway)"]
+  Opts["ConfigMap (gateway-options)"] -.->|"NodePort and Affinity"| GW
+  GW --> Route["HTTPRoute (domain-gpmsystem)"]
+  Route -->|"/domain"| ClusterSvc["Cluster Service :8001"]
+  Route -->|"/"| AdminSvc["Admin Service :7001"]
+  ClusterSvc --> Managed["Managed Pods (cluster1)"]
+  AdminSvc --> Admin["Admin Pod (admin-server)"]
+```
+
+#### 2. Operator Reconciliation, WDT & Storage (`20-secrets.yaml`, `30-domain.yaml`)
+
+```mermaid
+flowchart LR
+  Op["WebLogic Operator"] -->|"watches"| Domain["Domain (domain-gpmsystem)"]
+  Domain -->|"references"| Cluster["Cluster (cluster1)"]
+  Secrets["Secrets (credentials and pull)"] -.->|"auth"| Domain
+
+  Domain -->|"initializeDomainOnPV"| Job["Introspector Job"]
+  Base["Base Image (weblogic 14.1.2)"] --> Job
+  Aux["Aux Image (WDT + WAR)"] --> Job
+
+  Job -->|"writes domain home"| PVC["SeaweedFS PVC (2Gi RWX)"]
+  PVC -->|"/shared"| Admin["Admin Server Pod"]
+  PVC -->|"/shared"| Managed["Managed Server Pods"]
+  Cluster -->|"scales"| Managed
+```
+
+### Multi-Domain Cluster Overview
+
+Shared cluster services (`istio-system`, `weblogic-operator`, `seaweedfs`) serve all four isolated domain namespaces:
+
+```mermaid
+flowchart LR
+  subgraph Shared["Shared Cluster Services"]
+    direction TB
+    Istio["Istio Ambient (istio-system)"]
+    WLO["WebLogic Operator (weblogic-operator)"]
+    SWFS["SeaweedFS CSI (seaweedfs)"]
+  end
+
+  subgraph Domains["Isolated Domain Namespaces"]
+    direction TB
+    Apel["apel-gpmsystem-ns (:31180)"]
+    Jeruk["jeruk-gpmsystem-ns (:31280)"]
+    Mangga["mangga-gpmsystem-ns (:31380)"]
+    Nanas["nanas-gpmsystem-ns (:31480)"]
+  end
+
+  Shared -->|"Gateway + Operator + RWX PVC"| Domains
+```
+
 ## Installation
 
 ### Installing Kubernetes
