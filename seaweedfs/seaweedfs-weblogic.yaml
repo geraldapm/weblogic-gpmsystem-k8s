@@ -8,3 +8,10 @@ parameters:
   collection: "weblogic-domain"
 reclaimPolicy: Retain
 volumeBindingMode: Immediate
+mountOptions:
+  - cacheCapacityMB=1024
+  - concurrentWriters=64
+  - chunkSizeLimitMB=16
+  - attrCacheTimeout=10s
+  - entryCacheTimeout=10s
+  - dirAutoCreate=true
