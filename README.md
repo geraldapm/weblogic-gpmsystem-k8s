@@ -11,16 +11,16 @@ Deploying Sample application with Weblogic on Kubernetes. It consists of 4 domai
 
 External traffic enters the Kubernetes cluster through dedicated `NodePort` listeners managed by the **Istio Gateway API** (`Gateway` + `HTTPRoute`), routing each port directly to its isolated **WebLogic Server** domain (`Admin Server` + `Managed Server Cluster`).
 
-| WebLogic Domain | Namespace | External NodePort (HTTP / HTTPS) | Gateway | HTTPRoute | Target Backend Service |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **apel** | `apel-gpmsystem-ns` | `31180` / `31181` | `apel-weblogic-gateway` | `apel-gpmsystem` | `apel-gpmsystem-cluster-cluster1:8001` |
-| **jeruk** | `jeruk-gpmsystem-ns` | `31280` / `31281` | `jeruk-weblogic-gateway` | `jeruk-gpmsystem` | `jeruk-gpmsystem-cluster-cluster1:8001` |
-| **mangga** | `mangga-gpmsystem-ns` | `31380` / `31381` | `mangga-weblogic-gateway` | `mangga-gpmsystem` | `mangga-gpmsystem-cluster-cluster1:8001` |
-| **nanas** | `nanas-gpmsystem-ns` | `31480` / `31481` | `nanas-weblogic-gateway` | `nanas-gpmsystem` | `nanas-gpmsystem-cluster-cluster1:8001` |
+| WebLogic Domain | Namespace | Deployment Model | External NodePort (HTTP / HTTPS) | Gateway | HTTPRoute | Target Backend Service |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **apel** | `apel-gpmsystem-ns` | Domain in PV (`PersistentVolume`) | `31180` / `31181` | `apel-weblogic-gateway` | `apel-gpmsystem` | `apel-gpmsystem-cluster-cluster1:8001` |
+| **jeruk** | `jeruk-gpmsystem-ns` | Domain in PV (`PersistentVolume`) | `31280` / `31281` | `jeruk-weblogic-gateway` | `jeruk-gpmsystem` | `jeruk-gpmsystem-cluster-cluster1:8001` |
+| **mangga** | `mangga-gpmsystem-ns` | Model in Image (`FromModel`) | `31380` / `31381` | `mangga-weblogic-gateway` | `mangga-gpmsystem` | `mangga-gpmsystem-cluster-cluster1:8001` |
+| **nanas** | `nanas-gpmsystem-ns` | Model in Image (`FromModel`) | `31480` / `31481` | `nanas-weblogic-gateway` | `nanas-gpmsystem` | `nanas-gpmsystem-cluster-cluster1:8001` |
 
 ### Domain Resource Relationships
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives in its own `<domain>-gpmsystem-ns` namespace. The relationships split cleanly into **request routing** (`10-gateway.yaml`) and **Model in Image provisioning** (`20-secrets.yaml`, `30-domain.yaml`, `wdt/`).
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives in its own `<domain>-gpmsystem-ns` namespace. All domains share the same **traffic routing** (`10-gateway.yaml`), while provisioning differs between **Domain in PV** (`apel`, `jeruk`) and **Model in Image** (`mangga`, `nanas`).
 
 #### 1. Traffic Routing (`10-gateway.yaml`)
 
@@ -35,7 +35,25 @@ flowchart LR
   AdminSvc --> Admin["Admin Pod (admin-server)"]
 ```
 
-#### 2. Operator Reconciliation & Model in Image (`20-secrets.yaml`, `30-domain.yaml`)
+#### 2a. Domain in PV (`apel`, `jeruk`)
+
+```mermaid
+flowchart LR
+  Op["WebLogic Operator"] -->|"watches"| Domain["Domain (PersistentVolume)"]
+  Domain -->|"references"| Cluster["Cluster (cluster1)"]
+  Secrets["Secrets (admin and pull)"] -.->|"credentials"| Domain
+
+  Domain -->|"initializeDomainOnPV"| Job["Introspector Job"]
+  Base["Base Image (weblogic 14.1.2)"] --> Job
+  Aux["Aux Image (WDT + WAR)"] --> Job
+
+  Job -->|"writes domain home"| PVC["SeaweedFS PVC (2Gi RWX)"]
+  PVC -->|"/shared"| Admin["Admin Pod (/shared/domains)"]
+  PVC -->|"/shared"| Managed["Managed Pods (/shared/domains)"]
+  Cluster -->|"scales"| Managed
+```
+
+#### 2b. Model in Image (`mangga`, `nanas`)
 
 ```mermaid
 flowchart LR
@@ -56,7 +74,7 @@ flowchart LR
 
 ### Multi-Domain Cluster Overview
 
-Shared cluster services (`istio-system`, `weblogic-operator`) serve all four isolated domain namespaces:
+Shared cluster services (`istio-system`, `weblogic-operator`, and `seaweedfs` for `Domain in PV`) serve all four isolated domain namespaces:
 
 ```mermaid
 flowchart LR
@@ -64,17 +82,26 @@ flowchart LR
     direction TB
     Istio["Istio Ambient (istio-system)"]
     WLO["WebLogic Operator (weblogic-operator)"]
+    SWFS["SeaweedFS CSI (seaweedfs)"]
   end
 
-  subgraph Domains["Isolated Domain Namespaces"]
+  subgraph PVDomains["Domain in PV (SeaweedFS RWX)"]
     direction TB
     Apel["apel-gpmsystem-ns (:31180)"]
     Jeruk["jeruk-gpmsystem-ns (:31280)"]
+  end
+
+  subgraph MiiDomains["Model in Image (FromModel)"]
+    direction TB
     Mangga["mangga-gpmsystem-ns (:31380)"]
     Nanas["nanas-gpmsystem-ns (:31480)"]
   end
 
-  Shared -->|"Gateway + Operator"| Domains
+  Istio -->|"Gateway"| PVDomains
+  Istio -->|"Gateway"| MiiDomains
+  WLO -->|"Operator"| PVDomains
+  WLO -->|"Operator"| MiiDomains
+  SWFS -->|"2Gi RWX PVC"| PVDomains
 ```
 
 ## Installation
@@ -161,7 +188,9 @@ kubectl label node <NODENAME> node-role.kubernetes.io/worker=
 
 ## Deploying WebLogic Domains
 
-Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses **Model in Image (Apel & Jeruk)** (`domainHomeSourceType: FromModel`) with a WDT auxiliary image (`spec.configuration.model.auxiliaryImages`):
+Each domain (`apel`, `jeruk`, `mangga`, `nanas`) lives under `domains/<domain>/` and uses one of two WebLogic Operator deployment modes:
+- **Domain in PV (`apel`, `jeruk`)**: `domainHomeSourceType: PersistentVolume` (`initializeDomainOnPV`) with a WDT auxiliary image (`domainCreationImages`) and a `2Gi` `RWX` PVC backed by `seaweedfs-weblogic` mounted at `/shared`.
+- **Model in Image (`mangga`, `nanas`)**: `domainHomeSourceType: FromModel` with a WDT auxiliary image (`spec.configuration.model.auxiliaryImages`), `runtimeEncryptionSecret`, and no persistent volume.
 
 ```text
 domains/<domain>/
@@ -214,7 +243,9 @@ done
 > **Note:** If your auxiliary images (`docker.io/geraldapm/<domain>-gpmsystem-aux-image:v1`) are in a private Docker Hub repository, create or include credentials for `docker.io` in `imagePullSecrets` as well.
 
 ### 4. Apply Domain Secrets and WebLogic Domains
-Apply `20-secrets.yaml` and `30-domain.yaml` for all domains. The WebLogic Kubernetes Operator will run an introspector job using `runtimeEncryptionSecret` and the WDT auxiliary image (mounted via init container at `/auxiliary`) to generate the domain home at `/u01/domains/<domain>-gpmsystem`, then start `admin-server` and the managed server cluster (`cluster1`):
+Apply `20-secrets.yaml` and `30-domain.yaml` for all domains:
+- For **Domain in PV** (`apel`, `jeruk`), the operator runs an introspector job (`initializeDomainOnPV`) to create the `seaweedfs-weblogic` PVC and populate the domain home at `/shared/domains/<domain>-gpmsystem`, then starts `admin-server` and `cluster1` mounting `/shared`.
+- For **Model in Image** (`mangga`, `nanas`), the operator runs an introspector job using `runtimeEncryptionSecret` and mounts the WDT auxiliary image via init container at `/auxiliary` to generate the domain home at `/u01/domains/<domain>-gpmsystem` inside each server pod.
 
 ```bash
 for domain in apel jeruk mangga nanas; do
@@ -226,13 +257,17 @@ done
 > **Security note:** The sample `20-secrets.yaml` files contain default base64-encoded credentials (`admin` / `Ng0picoy#`). Replace them before deploying outside a lab environment.
 
 ### 5. Verify the Deployment
-Check pods, services, WebLogic domains/clusters, gateways, and HTTPRoutes across all four namespaces:
+Check pods, services, WebLogic domains/clusters, gateways, and HTTPRoutes across all four namespaces (add `pvc` for `apel` and `jeruk` to inspect their `seaweedfs-weblogic` volumes):
 
 ```bash
 for domain in apel jeruk mangga nanas; do
   echo "=== ${domain}-gpmsystem-ns ==="
   kubectl get pods,svc,domain,cluster,gateway,httproute -n "${domain}-gpmsystem-ns"
 done
+
+# Optional: inspect PVCs for Domain in PV namespaces
+kubectl get pvc -n apel-gpmsystem-ns
+kubectl get pvc -n jeruk-gpmsystem-ns
 ```
 
 For Example with ***apel-gpmsystem-ns***:
